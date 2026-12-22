@@ -1,0 +1,587 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  FileSpreadsheet,
+  Lock,
+  Save,
+  Search,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { ASSESSMENT_METHODS, TP_DESCRIPTIONS } from '../data/defaultSyllabus';
+import { getStudentKey } from '../services/api';
+import { exportClassWorkbookXlsx } from '../utils/excelHelper';
+
+export default function TeacherAssessView({
+  classes,
+  syllabus,
+  schoolInfo,
+  selectedClassId,
+  onSelectClassId,
+  unlockedPins,
+  onUnlockClass,
+  onSaveRecords,
+  isConnected,
+  isSaving,
+}) {
+  const [formFilter, setFormFilter] = useState('ALL');
+  const [component, setComponent] = useState('PJ');
+  const [selectedTopicId, setSelectedTopicId] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [bulkTp, setBulkTp] = useState(4);
+  const [bulkMethods, setBulkMethods] = useState(['P']);
+  const [draftChanges, setDraftChanges] = useState({});
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [saveBanner, setSaveBanner] = useState(null);
+
+  const filteredClasses = useMemo(() => {
+    if (formFilter === 'ALL') return classes;
+    return classes.filter((c) => c.form === formFilter);
+  }, [classes, formFilter]);
+
+  const activeClass = useMemo(() => {
+    return classes.find((c) => c.id === selectedClassId) || filteredClasses[0] || null;
+  }, [classes, filteredClasses, selectedClassId]);
+
+  const formSpec = activeClass ? syllabus[activeClass.form] : null;
+  const topics = useMemo(() => {
+    if (!formSpec) return [];
+    return formSpec[component] || [];
+  }, [formSpec, component]);
+
+  useEffect(() => {
+    if (topics.length > 0 && !topics.some((t) => t.id === selectedTopicId)) {
+      setSelectedTopicId(topics[0].id);
+    } else if (topics.length === 0) {
+      setSelectedTopicId('');
+    }
+  }, [topics, selectedTopicId]);
+
+  useEffect(() => {
+    setDraftChanges({});
+    setSaveBanner(null);
+    setPinInput('');
+    setPinError('');
+  }, [activeClass?.id, component]);
+
+  const activeTopic = topics.find((t) => t.id === selectedTopicId) || topics[0] || null;
+
+  const needsPin = useMemo(() => {
+    if (!activeClass) return false;
+    const hasPin = Boolean(activeClass.hasPin || (activeClass.teacherPin && activeClass.teacherPin.trim()));
+    if (!hasPin) return false;
+    return !unlockedPins[activeClass.id];
+  }, [activeClass, unlockedPins]);
+
+  const students = activeClass?.students || [];
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter(
+      (s) => s.name.toLowerCase().includes(q) || String(s.ic || '').toLowerCase().includes(q)
+    );
+  }, [students, searchQuery]);
+
+  const getRecordForStudent = (student, idx, topicId) => {
+    const skey = getStudentKey(student, idx);
+    const draftKey = `${skey}::${topicId}`;
+    if (draftChanges[draftKey]) return draftChanges[draftKey];
+    const saved = activeClass?.records?.[component]?.[skey]?.[topicId];
+    return saved || { tp: null, methods: [] };
+  };
+
+  const updateStudentRecord = (student, idx, topicId, nextTp, nextMethods) => {
+    const skey = getStudentKey(student, idx);
+    const draftKey = `${skey}::${topicId}`;
+    setDraftChanges((prev) => ({
+      ...prev,
+      [draftKey]: {
+        studentKey: skey,
+        bil: student.bil || idx + 1,
+        name: student.name,
+        ic: student.ic,
+        topicId,
+        tp: nextTp,
+        methods: nextMethods,
+      },
+    }));
+  };
+
+  const handleTpTap = (student, idx, tpNum) => {
+    if (!activeTopic) return;
+    const cur = getRecordForStudent(student, idx, activeTopic.id);
+    const nextTp = cur.tp === tpNum ? null : tpNum;
+    const nextMethods = nextTp && (!cur.methods || cur.methods.length === 0) ? ['P'] : (cur.methods || []);
+    updateStudentRecord(student, idx, activeTopic.id, nextTp, nextMethods);
+  };
+
+  const handleMethodToggle = (student, idx, methodCode) => {
+    if (!activeTopic) return;
+    const cur = getRecordForStudent(student, idx, activeTopic.id);
+    const existing = Array.isArray(cur.methods) ? cur.methods : [];
+    const nextMethods = existing.includes(methodCode)
+      ? existing.filter((m) => m !== methodCode)
+      : [...existing, methodCode];
+    updateStudentRecord(student, idx, activeTopic.id, cur.tp, nextMethods);
+  };
+
+  const handleBulkApply = (onlyEmpty = true) => {
+    if (!activeTopic) return;
+    const nextDrafts = { ...draftChanges };
+    students.forEach((st, idx) => {
+      const cur = getRecordForStudent(st, idx, activeTopic.id);
+      if (onlyEmpty && cur.tp) return;
+      const skey = getStudentKey(st, idx);
+      nextDrafts[`${skey}::${activeTopic.id}`] = {
+        studentKey: skey,
+        bil: st.bil || idx + 1,
+        name: st.name,
+        ic: st.ic,
+        topicId: activeTopic.id,
+        tp: bulkTp,
+        methods: [...bulkMethods],
+      };
+    });
+    setDraftChanges(nextDrafts);
+  };
+
+  const pendingCount = Object.keys(draftChanges).length;
+
+  const handleCommitSave = async () => {
+    if (!activeClass || pendingCount === 0) return;
+    const updates = Object.values(draftChanges);
+    try {
+      const res = await onSaveRecords(
+        activeClass.id,
+        component,
+        updates,
+        unlockedPins[activeClass.id] || '',
+        activeClass.teacherName || 'Guru'
+      );
+      setDraftChanges({});
+      setSaveBanner({
+        type: 'success',
+        text: res?.sheetSynced
+          ? `${updates.length} rekod disimpan terus ke Master DB & Google Sheet kelas!`
+          : isConnected
+          ? `${updates.length} rekod disimpan ke Master DB. (Jana Tapak Sheet kelas di Admin untuk sinkron terus ke fail Sheet kelas.)`
+          : `${updates.length} rekod disimpan secara setempat (Mod Demo).`,
+      });
+    } catch (err) {
+      setSaveBanner({ type: 'danger', text: err.message || 'Gagal menyimpan rekod.' });
+    }
+  };
+
+  const handleUnlockSubmit = (e) => {
+    e.preventDefault();
+    if (!activeClass) return;
+    const clean = pinInput.trim();
+    if (!clean) {
+      setPinError('Sila masukkan kod PIN guru atau PIN Admin.');
+      return;
+    }
+    if (!isConnected && activeClass.teacherPin && clean !== activeClass.teacherPin && clean !== (schoolInfo.adminPin || '1234')) {
+      setPinError('Kod PIN tidak sepadan.');
+      return;
+    }
+    onUnlockClass(activeClass.id, clean);
+    setPinError('');
+  };
+
+  const topicStats = useMemo(() => {
+    const map = {};
+    topics.forEach((t) => {
+      let filled = 0;
+      students.forEach((st, idx) => {
+        const rec = getRecordForStudent(st, idx, t.id);
+        if (rec && rec.tp) filled += 1;
+      });
+      map[t.id] = filled;
+    });
+    return map;
+  }, [topics, students, draftChanges, activeClass, component]);
+
+  if (classes.length === 0) {
+    return (
+      <div className="card">
+        <div className="alert alert-info" style={{ marginBottom: 0 }}>
+          <Users size={20} />
+          <div>
+            <strong>Tiada kelas didaftarkan lagi.</strong> Sila buka tab <strong>Admin Panitia</strong> untuk
+            menambah kelas atau mengimport senarai murid daripada Excel idMe / Google Sheet Guru Data.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {/* Pemilih Tingkatan & Kelas */}
+      <div className="card">
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="teacher-form-filter">Tapis Tingkatan</label>
+            <select
+              id="teacher-form-filter"
+              className="select"
+              value={formFilter}
+              onChange={(e) => {
+                const nextForm = e.target.value;
+                setFormFilter(nextForm);
+                const list = nextForm === 'ALL' ? classes : classes.filter((c) => c.form === nextForm);
+                if (list.length > 0 && (!activeClass || (nextForm !== 'ALL' && activeClass.form !== nextForm))) {
+                  onSelectClassId(list[0].id);
+                }
+              }}
+            >
+              <option value="ALL">Semua Tingkatan (T1 – T5)</option>
+              {Object.keys(syllabus).map((fk) => (
+                <option key={fk} value={fk}>
+                  {syllabus[fk].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="teacher-class-select">Pilih Kelas</label>
+            <select
+              id="teacher-class-select"
+              className="select"
+              value={activeClass?.id || ''}
+              onChange={(e) => onSelectClassId(e.target.value)}
+            >
+              {filteredClasses.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.className} ({syllabus[cls.form]?.label || cls.form}) — {cls.teacherName || 'Tiada Guru'}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {activeClass && (
+          <div
+            style={{
+              marginTop: 12,
+              paddingTop: 12,
+              borderTop: '1px solid var(--border-color)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              <strong>Guru:</strong> {activeClass.teacherName || '-'} &nbsp;•&nbsp;{' '}
+              <strong>Murid:</strong> {students.length} orang
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {activeClass.sheetUrl && (
+                <a
+                  href={activeClass.sheetUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-outline btn-sm"
+                >
+                  <ExternalLink size={14} /> Buka Google Sheet Kelas
+                </a>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => exportClassWorkbookXlsx(activeClass, syllabus, schoolInfo)}
+              >
+                <FileSpreadsheet size={14} /> Muat Turun Excel (.xlsx)
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Kawalan PIN Guru jika ditetapkan */}
+      {needsPin ? (
+        <div className="card" style={{ maxWidth: 440, margin: '20px auto' }}>
+          <div className="card-header">
+            <h2 className="card-title">
+              <Lock size={18} /> Masukkan Kod PIN Guru
+            </h2>
+          </div>
+          <p className="card-desc" style={{ marginBottom: 14 }}>
+            Kelas <strong>{activeClass.className}</strong> ({activeClass.teacherName || 'Guru'}) dilindungi kod PIN.
+            {!isConnected && activeClass.teacherPin && (
+              <span> (PIN demo: <span className="mono">{activeClass.teacherPin}</span>)</span>
+            )}
+          </p>
+          <form onSubmit={handleUnlockSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="password"
+              inputMode="numeric"
+              className="input mono"
+              placeholder="Contoh: 1111"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+            />
+            {pinError && <div className="alert alert-danger" style={{ marginBottom: 0 }}>{pinError}</div>}
+            <button type="submit" className="btn btn-primary">
+              Buka Pengisian Kelas
+            </button>
+          </form>
+        </div>
+      ) : (
+        <>
+          {saveBanner && (
+            <div className={`alert ${saveBanner.type === 'danger' ? 'alert-danger' : 'alert-success'}`}>
+              <CheckCircle2 size={18} />
+              <span>{saveBanner.text}</span>
+            </div>
+          )}
+
+          {/* Penukar Komponen PJ / PK */}
+          <div className="comp-switch">
+            <button
+              type="button"
+              id="btn-comp-pj"
+              className={`comp-btn ${component === 'PJ' ? 'active' : ''}`}
+              onClick={() => setComponent('PJ')}
+            >
+              <BookOpen size={17} />
+              Pendidikan Jasmani (PJ)
+            </button>
+            <button
+              type="button"
+              id="btn-comp-pk"
+              className={`comp-btn ${component === 'PK' ? 'active' : ''}`}
+              onClick={() => setComponent('PK')}
+            >
+              <BookOpen size={17} />
+              Pendidikan Kesihatan (PK)
+            </button>
+          </div>
+
+          {/* Pilihan Topik Silibus */}
+          <div className="card">
+            <div className="card-header" style={{ marginBottom: 10 }}>
+              <div>
+                <h2 className="card-title">
+                  Topik {component} — {syllabus[activeClass?.form]?.label}
+                </h2>
+                <p className="card-desc">
+                  Ketik satu topik di bawah untuk mula mengisi TP 1–6 dan Kaedah Pentaksiran.
+                </p>
+              </div>
+              {activeTopic && (
+                <span className="badge badge-neutral">
+                  {topicStats[activeTopic.id] || 0}/{students.length} murid dinilai
+                </span>
+              )}
+            </div>
+
+            <div className="topic-scroller">
+              {topics.map((tp) => {
+                const count = topicStats[tp.id] || 0;
+                const isActive = activeTopic?.id === tp.id;
+                return (
+                  <button
+                    key={tp.id}
+                    type="button"
+                    className={`topic-chip ${isActive ? 'active' : ''}`}
+                    onClick={() => setSelectedTopicId(tp.id)}
+                  >
+                    <span className="topic-chip-cat">
+                      {tp.category}
+                      {tp.group ? ` • ${tp.group}` : ''}
+                    </span>
+                    <span>
+                      {tp.name} ({count}/{students.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bar Isi Pukal & Carian Murid */}
+          {activeTopic && (
+            <div className="card">
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Sparkles size={16} color="var(--brand-primary)" />
+                  <strong style={{ fontSize: '0.84rem' }}>Isi Pukal Pantas:</strong>
+                  <select
+                    className="select"
+                    style={{ width: 'auto', minHeight: 36, padding: '4px 10px' }}
+                    value={bulkTp}
+                    onChange={(e) => setBulkTp(Number(e.target.value))}
+                  >
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        TP {n} — {TP_DESCRIPTIONS[n]}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {ASSESSMENT_METHODS.map((m) => (
+                      <button
+                        key={m.code}
+                        type="button"
+                        className={`btn btn-sm ${bulkMethods.includes(m.code) ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() =>
+                          setBulkMethods((prev) =>
+                            prev.includes(m.code) ? prev.filter((x) => x !== m.code) : [...prev, m.code]
+                          )
+                        }
+                      >
+                        {m.code}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => handleBulkApply(true)}>
+                    Isi Murid Kosong
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleBulkApply(false)}>
+                    Isi Semua
+                  </button>
+                </div>
+
+                <div style={{ position: 'relative', minWidth: 220, flex: '1 1 220px', maxWidth: 320 }}>
+                  <Search
+                    size={15}
+                    style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ paddingLeft: 32, minHeight: 36 }}
+                    placeholder="Cari nama atau No. KP..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                Petunjuk Kaedah: <strong>L</strong> = Lisan &nbsp;|&nbsp; <strong>B</strong> = Bertulis &nbsp;|&nbsp;{' '}
+                <strong>P</strong> = Pemerhatian
+              </div>
+            </div>
+          )}
+
+          {/* Senarai Kad Murid Mesra Telefon */}
+          {students.length === 0 ? (
+            <div className="card">
+              <div className="alert alert-warning" style={{ marginBottom: 0 }}>
+                Kelas ini belum mempunyai senarai murid. Sila muat naik fail Excel idMe atau tarik dari Google Sheet Guru Data di Panel Admin.
+              </div>
+            </div>
+          ) : (
+            <div className="student-list">
+              {filteredStudents.map((st) => {
+                const origIdx = students.indexOf(st);
+                const rec = activeTopic ? getRecordForStudent(st, origIdx, activeTopic.id) : { tp: null, methods: [] };
+                const isAssessed = Boolean(rec.tp);
+                return (
+                  <div key={getStudentKey(st, origIdx)} className={`student-card ${isAssessed ? 'assessed' : ''}`}>
+                    <div className="student-top">
+                      <div className="student-meta">
+                        <div className="student-bil">{st.bil || origIdx + 1}</div>
+                        <div>
+                          <div className="student-name">{st.name}</div>
+                          <div className="student-sub">
+                            {st.ic && <span className="mono">{st.ic}</span>}
+                            {st.gender && (
+                              <span className={`gender-pill gender-${st.gender}`}>
+                                {st.gender === 'L' ? 'Lelaki' : st.gender === 'P' ? 'Perempuan' : st.gender}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      {rec.tp && (
+                        <span className="badge badge-success">
+                          TP {rec.tp}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="tp-controls">
+                      <div className="tp-grid" role="group" aria-label={`TP untuk ${st.name}`}>
+                        {[1, 2, 3, 4, 5, 6].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            className={`tp-btn ${rec.tp === n ? `selected-${n}` : ''}`}
+                            onClick={() => handleTpTap(st, origIdx, n)}
+                            title={`TP ${n}: ${TP_DESCRIPTIONS[n]}`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="method-group" role="group" aria-label={`Kaedah untuk ${st.name}`}>
+                        {ASSESSMENT_METHODS.map((m) => {
+                          const active = Array.isArray(rec.methods) && rec.methods.includes(m.code);
+                          return (
+                            <button
+                              key={m.code}
+                              type="button"
+                              className={`method-btn ${active ? 'active' : ''}`}
+                              onClick={() => handleMethodToggle(st, origIdx, m.code)}
+                              title={m.label}
+                            >
+                              {m.code}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Bar Simpan Terapung di Bawah Skrin Telefon */}
+          {pendingCount > 0 && (
+            <div className="sticky-save-bar">
+              <div className="sticky-save-inner">
+                <div>
+                  <strong style={{ fontSize: '0.88rem' }}>{pendingCount} perubahan belum disimpan</strong>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    {isConnected ? 'Akan disimpan terus ke Google Sheet' : 'Mod Demo — simpan di pelayar'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  id="btn-commit-save"
+                  className="btn btn-success"
+                  disabled={isSaving}
+                  onClick={handleCommitSave}
+                >
+                  <Save size={16} />
+                  {isSaving ? 'Menyimpan...' : 'Simpan Rekod'}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
