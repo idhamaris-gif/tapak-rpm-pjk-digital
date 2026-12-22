@@ -14,6 +14,9 @@
 const PROP_MASTER_ID = 'RPM_PJK_MASTER_DB_ID';
 const PROP_ROOT_FOLDER_ID = 'RPM_PJK_ROOT_FOLDER_ID';
 
+const DEFAULT_MASTER_SHEET_ID = '1mCm4qwwixVK9Ns4rqnXqpwHnDg4gutaEZDU25FRg05o';
+const DEFAULT_ROOT_FOLDER_ID = '1HMzX2hxsu_bg0kFljipe5D_X3J5fl9MF';
+
 const DEFAULT_CONFIG = {
   schoolName: 'SEKOLAH MENENGAH KEBANGSAAN BAGAN TERAP',
   addressLine1: '45300 SUNGAI BESAR',
@@ -116,11 +119,14 @@ function jsonResponse_(obj) {
 
 function getOrCreateRootFolder_(customName) {
   const props = PropertiesService.getScriptProperties();
-  const savedId = props.getProperty(PROP_ROOT_FOLDER_ID);
+  const savedId = props.getProperty(PROP_ROOT_FOLDER_ID) || DEFAULT_ROOT_FOLDER_ID;
   if (savedId) {
     try {
       const f = DriveApp.getFolderById(savedId);
-      if (!f.isTrashed()) return f;
+      if (!f.isTrashed()) {
+        props.setProperty(PROP_ROOT_FOLDER_ID, f.getId());
+        return f;
+      }
     } catch (_) {}
   }
   const folderName = customName || DEFAULT_CONFIG.rootFolderName;
@@ -137,11 +143,12 @@ function getOrCreateSubFolder_(parentFolder, name) {
 
 function getOrCreateMasterDb_() {
   const props = PropertiesService.getScriptProperties();
-  const savedId = props.getProperty(PROP_MASTER_ID);
+  const savedId = props.getProperty(PROP_MASTER_ID) || DEFAULT_MASTER_SHEET_ID;
   if (savedId) {
     try {
       const ss = SpreadsheetApp.openById(savedId);
       ensureMasterTabs_(ss);
+      props.setProperty(PROP_MASTER_ID, ss.getId());
       return ss;
     } catch (_) {}
   }
