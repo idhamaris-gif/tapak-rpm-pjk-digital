@@ -23,6 +23,14 @@ function getInitials(name = '') {
   return (words[0][0] + words[1][0]).toUpperCase();
 }
 
+function getTodayIso() {
+  try {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 export default function TeacherAssessView({
   classes,
   syllabus,
@@ -44,6 +52,8 @@ export default function TeacherAssessView({
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pending' | 'done'
   const [bulkTp, setBulkTp] = useState(4);
   const [bulkMethods, setBulkMethods] = useState(['P']);
+  const [bulkDate, setBulkDate] = useState(() => getTodayIso());
+  const [bulkNote, setBulkNote] = useState('');
   const [draftChanges, setDraftChanges] = useState({});
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -97,7 +107,7 @@ export default function TeacherAssessView({
     const draftKey = `${skey}::${topicId}`;
     if (draftChanges[draftKey]) return draftChanges[draftKey];
     const saved = activeClass?.records?.[component]?.[skey]?.[topicId];
-    return saved || { tp: null, methods: [] };
+    return saved || { tp: null, methods: [], assessedDate: '', note: '' };
   };
 
   const filteredStudents = useMemo(() => {
@@ -116,9 +126,10 @@ export default function TeacherAssessView({
     });
   }, [students, searchQuery, statusFilter, activeTopic, draftChanges, activeClass, component]);
 
-  const updateStudentRecord = (student, idx, topicId, nextTp, nextMethods) => {
+  const updateStudentRecord = (student, idx, topicId, nextFields) => {
     const skey = getStudentKey(student, idx);
     const draftKey = `${skey}::${topicId}`;
+    const cur = getRecordForStudent(student, idx, topicId);
     setDraftChanges((prev) => ({
       ...prev,
       [draftKey]: {
@@ -127,8 +138,10 @@ export default function TeacherAssessView({
         name: student.name,
         ic: student.ic,
         topicId,
-        tp: nextTp,
-        methods: nextMethods,
+        tp: nextFields.tp !== undefined ? nextFields.tp : cur.tp,
+        methods: nextFields.methods !== undefined ? nextFields.methods : (cur.methods || []),
+        assessedDate: nextFields.assessedDate !== undefined ? nextFields.assessedDate : (cur.assessedDate || ''),
+        note: nextFields.note !== undefined ? nextFields.note : (cur.note || ''),
       },
     }));
   };
@@ -138,7 +151,12 @@ export default function TeacherAssessView({
     const cur = getRecordForStudent(student, idx, activeTopic.id);
     const nextTp = cur.tp === tpNum ? null : tpNum;
     const nextMethods = nextTp && (!cur.methods || cur.methods.length === 0) ? ['P'] : (cur.methods || []);
-    updateStudentRecord(student, idx, activeTopic.id, nextTp, nextMethods);
+    const nextDate = nextTp ? (cur.assessedDate || bulkDate || getTodayIso()) : '';
+    updateStudentRecord(student, idx, activeTopic.id, {
+      tp: nextTp,
+      methods: nextMethods,
+      assessedDate: nextDate,
+    });
   };
 
   const handleMethodToggle = (student, idx, methodCode) => {
@@ -148,7 +166,24 @@ export default function TeacherAssessView({
     const nextMethods = existing.includes(methodCode)
       ? existing.filter((m) => m !== methodCode)
       : [...existing, methodCode];
-    updateStudentRecord(student, idx, activeTopic.id, cur.tp, nextMethods);
+    updateStudentRecord(student, idx, activeTopic.id, {
+      methods: nextMethods,
+      assessedDate: cur.assessedDate || (cur.tp ? bulkDate : ''),
+    });
+  };
+
+  const handleDateChange = (student, idx, val) => {
+    if (!activeTopic) return;
+    updateStudentRecord(student, idx, activeTopic.id, { assessedDate: val });
+  };
+
+  const handleNoteChange = (student, idx, val) => {
+    if (!activeTopic) return;
+    const cur = getRecordForStudent(student, idx, activeTopic.id);
+    updateStudentRecord(student, idx, activeTopic.id, {
+      note: val,
+      assessedDate: cur.assessedDate || (val.trim() ? bulkDate : ''),
+    });
   };
 
   const handleBulkApply = (onlyEmpty = true) => {
@@ -167,6 +202,8 @@ export default function TeacherAssessView({
         topicId: activeTopic.id,
         tp: bulkTp,
         methods: [...bulkMethods],
+        assessedDate: bulkDate || getTodayIso(),
+        note: bulkNote.trim() ? bulkNote.trim() : (cur.note || ''),
       };
       changed += 1;
     });
@@ -174,7 +211,7 @@ export default function TeacherAssessView({
     if (onNotify) {
       onNotify(
         changed > 0
-          ? `TP ${bulkTp} diterapkan pada ${changed} murid. Tekan "Simpan Rekod" untuk muktamadkan.`
+          ? `TP ${bulkTp} (${bulkDate}) diterapkan pada ${changed} murid. Tekan "Simpan Rekod" untuk muktamadkan.`
           : 'Semua murid bagi topik ini sudah mempunyai TP.',
         'info'
       );
@@ -454,7 +491,7 @@ export default function TeacherAssessView({
             </div>
           </div>
 
-          {/* Bar Isi Pukal, Carian & Penapis Status */}
+          {/* Bar Isi Pukal, Tarikh, Carian & Penapis Status */}
           {activeTopic && (
             <div className="card">
               <div
@@ -468,6 +505,14 @@ export default function TeacherAssessView({
               >
                 <Sparkles size={16} color="var(--brand-primary)" />
                 <strong style={{ fontSize: '0.83rem' }}>Isi Pukal:</strong>
+                <input
+                  id="bulk-date-input"
+                  type="date"
+                  className="date-input-compact"
+                  value={bulkDate}
+                  onChange={(e) => setBulkDate(e.target.value)}
+                  title="Tarikh pengisian pentaksiran"
+                />
                 <select
                   className="select"
                   style={{ width: 'auto', minHeight: 36, padding: '4px 10px', fontSize: '0.82rem' }}
@@ -496,6 +541,15 @@ export default function TeacherAssessView({
                     </button>
                   ))}
                 </div>
+                <input
+                  id="bulk-note-input"
+                  type="text"
+                  className="note-input-compact"
+                  style={{ maxWidth: 200 }}
+                  placeholder="Catatan pukal (pilihan)..."
+                  value={bulkNote}
+                  onChange={(e) => setBulkNote(e.target.value)}
+                />
                 <button type="button" className="btn btn-outline btn-sm" onClick={() => handleBulkApply(true)}>
                   Isi Murid Kosong
                 </button>
@@ -562,7 +616,9 @@ export default function TeacherAssessView({
             <div className="student-list">
               {filteredStudents.map((st) => {
                 const origIdx = students.indexOf(st);
-                const rec = activeTopic ? getRecordForStudent(st, origIdx, activeTopic.id) : { tp: null, methods: [] };
+                const rec = activeTopic
+                  ? getRecordForStudent(st, origIdx, activeTopic.id)
+                  : { tp: null, methods: [], assessedDate: '', note: '' };
                 const tpClass = rec.tp ? `assessed-tp-${rec.tp}` : '';
                 return (
                   <div key={getStudentKey(st, origIdx)} className={`student-card ${tpClass}`}>
@@ -625,6 +681,25 @@ export default function TeacherAssessView({
                           );
                         })}
                       </div>
+                    </div>
+
+                    <div className="student-extra-row">
+                      <input
+                        type="date"
+                        className="date-input-compact"
+                        aria-label={`Tarikh pengisian untuk ${st.name}`}
+                        value={rec.assessedDate || ''}
+                        onChange={(e) => handleDateChange(st, origIdx, e.target.value)}
+                        title="Tarikh pengisian"
+                      />
+                      <input
+                        type="text"
+                        className="note-input-compact"
+                        aria-label={`Catatan untuk ${st.name}`}
+                        placeholder="Catatan (cth: Tidak hadir / Baik / Bimbingan)..."
+                        value={rec.note || ''}
+                        onChange={(e) => handleNoteChange(st, origIdx, e.target.value)}
+                      />
                     </div>
                   </div>
                 );

@@ -166,7 +166,7 @@ function ensureMasterTabs_(ss) {
     Config: ['key', 'value'],
     Kelas: ['id', 'form', 'className', 'teacherName', 'teacherPin', 'sheetId', 'sheetUrl', 'lastGeneratedAt'],
     Murid: ['classId', 'bil', 'name', 'ic', 'gender'],
-    Rekod: ['classId', 'component', 'studentKey', 'topicId', 'tp', 'methods', 'updatedAt', 'updatedBy'],
+    Rekod: ['classId', 'component', 'studentKey', 'topicId', 'tp', 'methods', 'updatedAt', 'updatedBy', 'assessedDate', 'note'],
   };
 
   Object.keys(required).forEach((tabName) => {
@@ -178,6 +178,8 @@ function ensureMasterTabs_(ss) {
     } else if (sh.getLastRow() === 0) {
       sh.getRange(1, 1, 1, required[tabName].length).setValues([required[tabName]]).setFontWeight('bold');
       sh.setFrozenRows(1);
+    } else if (tabName === 'Rekod' && sh.getLastColumn() < required.Rekod.length) {
+      sh.getRange(1, 1, 1, required.Rekod.length).setValues([required.Rekod]).setFontWeight('bold');
     }
   });
 
@@ -231,7 +233,7 @@ function handleBootstrap_(payload) {
 
   const kelasRows = ss.getSheetByName('Kelas').getDataRange().getValues();
   const muridRows = ss.getSheetByName('Murid').getDataRange().getValues();
-  const rekodRows = ss.getSheetByName('Rekod').getDataRange().getValues();
+  const rekodRows = ss.getSheetByName('Rekod').getDataRange().getDisplayValues();
 
   const studentsByClass = {};
   for (let i = 1; i < muridRows.length; i++) {
@@ -248,7 +250,7 @@ function handleBootstrap_(payload) {
 
   const recordsByClass = {};
   for (let i = 1; i < rekodRows.length; i++) {
-    const [classId, component, studentKey, topicId, tp, methods, updatedAt, updatedBy] = rekodRows[i];
+    const [classId, component, studentKey, topicId, tp, methods, updatedAt, updatedBy, assessedDate, note] = rekodRows[i];
     if (!classId || !component || !studentKey || !topicId) continue;
     if (!recordsByClass[classId]) recordsByClass[classId] = { PJ: {}, PK: {} };
     if (!recordsByClass[classId][component]) recordsByClass[classId][component] = {};
@@ -258,6 +260,8 @@ function handleBootstrap_(payload) {
       methods: methods ? String(methods).split(',').filter(Boolean) : [],
       updatedAt: String(updatedAt || ''),
       updatedBy: String(updatedBy || ''),
+      assessedDate: String(assessedDate || ''),
+      note: String(note || ''),
     };
   }
 
@@ -498,8 +502,9 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
   }
 
   const topics = formSpec[component] || [];
-  const totalTopicCols = Math.max(1, topics.length) * 2;
-  const totalCols = 4 + totalTopicCols + 2; // A..D + (TP, Kaedah)*N + TP Keseluruhan + Catatan
+  const COLS_PER_TOPIC = 3; // TP, KAEDAH, TARIKH
+  const totalTopicCols = Math.max(1, topics.length) * COLS_PER_TOPIC;
+  const totalCols = 4 + totalTopicCols + 2; // A..D + (TP, Kaedah, Tarikh)*N + TP Keseluruhan + Catatan
   const formNum = String(cls.form || '').replace('T', '');
   const titleText = 'BORANG TRANSIT PBD PJK TINGKATAN ' + formNum + ' ' + (cfg.year || '2026');
 
@@ -549,8 +554,8 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
       const cat = topics[i].category || '';
       let j = i;
       while (j + 1 < topics.length && (topics[j + 1].category || '') === cat) j++;
-      const span = (j - i + 1) * 2;
-      sh.getRange(hStart + 1, 5 + i * 2, 1, span).merge().setValue(cat);
+      const span = (j - i + 1) * COLS_PER_TOPIC;
+      sh.getRange(hStart + 1, 5 + i * COLS_PER_TOPIC, 1, span).merge().setValue(cat);
       i = j + 1;
     }
 
@@ -559,21 +564,23 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
       const grp = topics[i].group || '';
       let j = i;
       while (j + 1 < topics.length && (topics[j + 1].group || '') === grp) j++;
-      const span = (j - i + 1) * 2;
+      const span = (j - i + 1) * COLS_PER_TOPIC;
       if (grp) {
-        sh.getRange(hStart + 2, 5 + i * 2, 1, span).merge().setValue(grp);
+        sh.getRange(hStart + 2, 5 + i * COLS_PER_TOPIC, 1, span).merge().setValue(grp);
       }
       i = j + 1;
     }
 
-    // Topic names (Row 12) + Subheaders TP / KAEDAH (Row 13)
+    // Topic names (Row 12) + Subheaders TP / KAEDAH / TARIKH (Row 13)
     topics.forEach((tp, idx) => {
-      const c = 5 + idx * 2;
-      sh.getRange(hStart + 3, c, 1, 2).merge().setValue(tp.name);
+      const c = 5 + idx * COLS_PER_TOPIC;
+      sh.getRange(hStart + 3, c, 1, COLS_PER_TOPIC).merge().setValue(tp.name);
       sh.getRange(subHeaderRow, c).setValue('TP');
       sh.getRange(subHeaderRow, c + 1).setValue('KAEDAH');
-      sh.setColumnWidth(c, 42);
-      sh.setColumnWidth(c + 1, 62);
+      sh.getRange(subHeaderRow, c + 2).setValue('TARIKH');
+      sh.setColumnWidth(c, 40);
+      sh.setColumnWidth(c + 1, 56);
+      sh.setColumnWidth(c + 2, 84);
     });
   }
 
@@ -582,7 +589,7 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
   sh.getRange(hStart, summaryCol, 5, 1).merge().setValue('TP KESELURUHAN');
   sh.getRange(hStart, summaryCol + 1, 5, 1).merge().setValue('CATATAN');
   sh.setColumnWidth(summaryCol, 95);
-  sh.setColumnWidth(summaryCol + 1, 150);
+  sh.setColumnWidth(summaryCol + 1, 220);
 
   // Header styling
   sh.getRange(hStart, 1, 5, totalCols)
@@ -617,18 +624,24 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
       rowArr[3] = st.gender || '';
       const skey = getStudentKey_(st, r);
       const stRec = classRecords[skey] || {};
+      const notesList = [];
       topics.forEach((tp, idx) => {
         const rec = stRec[tp.id];
         if (rec) {
-          rowArr[4 + idx * 2] = rec.tp ? Number(rec.tp) : '';
-          rowArr[4 + idx * 2 + 1] = Array.isArray(rec.methods) ? rec.methods.join(',') : (rec.methods || '');
+          const base = 4 + idx * COLS_PER_TOPIC;
+          rowArr[base] = rec.tp ? Number(rec.tp) : '';
+          rowArr[base + 1] = Array.isArray(rec.methods) ? rec.methods.join(',') : (rec.methods || '');
+          rowArr[base + 2] = rec.assessedDate ? "'" + String(rec.assessedDate).replace(/^'/, '') : '';
+          if (rec.note && String(rec.note).trim()) {
+            notesList.push(tp.name + ': ' + String(rec.note).trim());
+          }
         }
       });
-      // Formula TP Keseluruhan (AVERAGE rounded, or blank if none filled)
       if (topics.length > 0) {
-        const tpCells = topics.map((_, idx) => colToLetter_(5 + idx * 2) + (dataStartRow + r));
+        const tpCells = topics.map((_, idx) => colToLetter_(5 + idx * COLS_PER_TOPIC) + (dataStartRow + r));
         rowArr[summaryCol - 1] = '=IF(COUNT(' + tpCells.join(',') + ')=0,"",ROUND(AVERAGE(' + tpCells.join(',') + '),0))';
       }
+      rowArr[summaryCol] = notesList.join(' | ');
     } else {
       rowArr[0] = r + 1;
     }
@@ -638,14 +651,15 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
   sh.getRange(dataStartRow, 1, rowCount, totalCols).setValues(rowsData);
   sh.getRange(dataStartRow, 3, rowCount, 1).setNumberFormat('@');
   sh.getRange(dataStartRow, 1, rowCount, 1).setHorizontalAlignment('center');
-  sh.getRange(dataStartRow, 4, rowCount, totalCols - 3).setHorizontalAlignment('center');
+  sh.getRange(dataStartRow, 4, rowCount, totalCols - 4).setHorizontalAlignment('center');
   sh.getRange(dataStartRow, 2, rowCount, 1).setHorizontalAlignment('left');
+  sh.getRange(dataStartRow, summaryCol + 1, rowCount, 1).setHorizontalAlignment('left').setWrap(true);
   sh.getRange(dataStartRow, 1, rowCount, totalCols)
     .setFontSize(9)
     .setVerticalAlignment('middle')
     .setBorder(true, true, true, true, true, true, '#9FB3B8', SpreadsheetApp.BorderStyle.SOLID);
 
-  // Data validation TP 1-6 + Conditional Formatting
+  // Data validation TP 1-6 + Conditional Formatting + Date text format
   if (topics.length > 0) {
     const tpRule = SpreadsheetApp.newDataValidation().requireValueInList(['1', '2', '3', '4', '5', '6'], true).setAllowInvalid(true).build();
     const cfRules = [];
@@ -659,9 +673,10 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
     };
 
     topics.forEach((_, idx) => {
-      const colNum = 5 + idx * 2;
+      const colNum = 5 + idx * COLS_PER_TOPIC;
       const rng = sh.getRange(dataStartRow, colNum, rowCount, 1);
       rng.setDataValidation(tpRule);
+      sh.getRange(dataStartRow, colNum + 2, rowCount, 1).setNumberFormat('@');
       Object.keys(tpColors).forEach((tpVal) => {
         cfRules.push(
           SpreadsheetApp.newConditionalFormatRule()
@@ -688,7 +703,7 @@ function buildComponentSheet_(targetSs, component, cfg, formSpec, cls) {
       const rIdx = footerStart + tpVal - 1;
       sh.getRange(rIdx, 4).setValue('JUMLAH TP ' + tpVal).setFontWeight('bold').setFontSize(8);
       topics.forEach((_, idx) => {
-        const colNum = 5 + idx * 2;
+        const colNum = 5 + idx * COLS_PER_TOPIC;
         const colLet = colToLetter_(colNum);
         const rangeStr = colLet + dataStartRow + ':' + colLet + (dataStartRow + rowCount - 1);
         sh.getRange(rIdx, colNum).setFormula('=COUNTIF(' + rangeStr + ',' + tpVal + ')').setHorizontalAlignment('center').setFontSize(8);
@@ -735,28 +750,46 @@ function handleSaveRecords_(payload) {
 
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd HH:mm:ss');
 
-  // 1. Update Master DB Rekod tab
+  // 1. Update Master DB Rekod tab (10 cols)
   const rekodSh = ss.getSheetByName('Rekod');
-  const rekodRows = rekodSh.getDataRange().getValues();
+  const rekodRows = rekodSh.getDataRange().getDisplayValues();
   const indexMap = {};
+  const notesByStudent = {};
   for (let i = 1; i < rekodRows.length; i++) {
-    const key = rekodRows[i][0] + '|' + rekodRows[i][1] + '|' + rekodRows[i][2] + '|' + rekodRows[i][3];
+    const rClassId = rekodRows[i][0];
+    const rComp = rekodRows[i][1];
+    const rStuKey = rekodRows[i][2];
+    const rTopicId = rekodRows[i][3];
+    const key = rClassId + '|' + rComp + '|' + rStuKey + '|' + rTopicId;
     indexMap[key] = i + 1;
+    if (String(rClassId) === String(classId) && String(rComp) === String(component)) {
+      if (!notesByStudent[rStuKey]) notesByStudent[rStuKey] = {};
+      if (rekodRows[i][9]) notesByStudent[rStuKey][rTopicId] = String(rekodRows[i][9]);
+    }
   }
 
   const toAppend = [];
   updates.forEach((u) => {
     const k = classId + '|' + component + '|' + u.studentKey + '|' + u.topicId;
     const methodsStr = Array.isArray(u.methods) ? u.methods.join(',') : String(u.methods || '');
-    const rowVals = [classId, component, u.studentKey, u.topicId, u.tp ? Number(u.tp) : '', methodsStr, nowStr, updatedBy];
+    const dateVal = u.assessedDate ? "'" + String(u.assessedDate).replace(/^'/, '') : '';
+    const noteVal = u.note ? String(u.note).trim() : '';
+    if (!notesByStudent[u.studentKey]) notesByStudent[u.studentKey] = {};
+    if (noteVal) {
+      notesByStudent[u.studentKey][u.topicId] = noteVal;
+    } else {
+      delete notesByStudent[u.studentKey][u.topicId];
+    }
+
+    const rowVals = [classId, component, u.studentKey, u.topicId, u.tp ? Number(u.tp) : '', methodsStr, nowStr, updatedBy, dateVal, noteVal];
     if (indexMap[k]) {
-      rekodSh.getRange(indexMap[k], 1, 1, 8).setValues([rowVals]);
+      rekodSh.getRange(indexMap[k], 1, 1, 10).setValues([rowVals]);
     } else {
       toAppend.push(rowVals);
     }
   });
   if (toAppend.length > 0) {
-    rekodSh.getRange(rekodSh.getLastRow() + 1, 1, toAppend.length, 8).setValues(toAppend);
+    rekodSh.getRange(rekodSh.getLastRow() + 1, 1, toAppend.length, 10).setValues(toAppend);
   }
 
   // 2. Sync straight into the generated Class Google Sheet (Cara B) if it exists
@@ -769,7 +802,7 @@ function handleSaveRecords_(payload) {
       const syllabus = cfg.syllabusJson ? JSON.parse(cfg.syllabusJson) : null;
       const formSpec = syllabus && syllabus[classRow[1]];
       if (compSh && formSpec) {
-        syncUpdatesToClassSheet_(compSh, formSpec[component] || [], updates);
+        syncUpdatesToClassSheet_(compSh, formSpec[component] || [], updates, notesByStudent);
         sheetSynced = true;
       }
     } catch (_) {
@@ -785,7 +818,7 @@ function handleSaveRecords_(payload) {
   };
 }
 
-function syncUpdatesToClassSheet_(compSh, topics, updates) {
+function syncUpdatesToClassSheet_(compSh, topics, updates, notesByStudent) {
   const dataStartRow = 14;
   const lastRow = compSh.getLastRow();
   if (lastRow < dataStartRow) return;
@@ -804,11 +837,20 @@ function syncUpdatesToClassSheet_(compSh, topics, updates) {
     if (bil) studentRowByKey['BIL_' + bil] = dataStartRow + i;
   }
 
+  // Support both 3-col layout (TP, KAEDAH, TARIKH) and legacy 2-col layout
+  const subHeaderFirst = String(compSh.getRange(13, 7).getDisplayValue() || '').trim().toUpperCase();
+  const colsPerTopic = subHeaderFirst === 'TARIKH' ? 3 : 2;
+  const summaryCol = 5 + Math.max(1, topics.length) * colsPerTopic;
+  const catatanCol = summaryCol + 1;
+
   const topicIndexMap = {};
+  const topicNameById = {};
   topics.forEach((tp, idx) => {
-    topicIndexMap[tp.id] = 5 + idx * 2;
+    topicIndexMap[tp.id] = 5 + idx * colsPerTopic;
+    topicNameById[tp.id] = tp.name;
   });
 
+  const touchedStudents = {};
   updates.forEach((u) => {
     const colStart = topicIndexMap[u.topicId];
     if (!colStart) return;
@@ -818,8 +860,29 @@ function syncUpdatesToClassSheet_(compSh, topics, updates) {
 
     const tpVal = u.tp ? Number(u.tp) : '';
     const methodsVal = Array.isArray(u.methods) ? u.methods.join(',') : String(u.methods || '');
-    compSh.getRange(rowNum, colStart, 1, 2).setValues([[tpVal, methodsVal]]);
+    const dateVal = u.assessedDate ? "'" + String(u.assessedDate).replace(/^'/, '') : '';
+    if (colsPerTopic === 3) {
+      compSh.getRange(rowNum, colStart, 1, 3).setValues([[tpVal, methodsVal, dateVal]]);
+    } else {
+      compSh.getRange(rowNum, colStart, 1, 2).setValues([[tpVal, methodsVal]]);
+    }
+    touchedStudents[u.studentKey] = rowNum;
   });
+
+  // Update combined CATATAN column for touched students
+  if (notesByStudent) {
+    Object.keys(touchedStudents).forEach((sKey) => {
+      const rowNum = touchedStudents[sKey];
+      const stNotes = notesByStudent[sKey] || {};
+      const parts = [];
+      topics.forEach((tp) => {
+        if (stNotes[tp.id]) {
+          parts.push(tp.name + ': ' + stNotes[tp.id]);
+        }
+      });
+      compSh.getRange(rowNum, catatanCol).setValue(parts.join(' | '));
+    });
+  }
 }
 
 function getStudentKey_(st, idx) {

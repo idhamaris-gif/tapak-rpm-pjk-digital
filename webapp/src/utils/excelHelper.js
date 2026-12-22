@@ -154,12 +154,12 @@ export function exportClassWorkbookXlsx(cls, syllabus, schoolInfo) {
     const rowSub = ['', '', '', ''];
 
     topics.forEach((t) => {
-      rowCat.push(t.category || '', '');
-      rowGrp.push(t.group || '', '');
-      rowTopic.push(t.name, '');
-      rowSub.push('TP', 'KAEDAH');
+      rowCat.push(t.category || '', '', '');
+      rowGrp.push(t.group || '', '', '');
+      rowTopic.push(t.name, '', '');
+      rowSub.push('TP', 'KAEDAH', 'TARIKH');
     });
-    rowComp.push(...Array(Math.max(0, topics.length * 2 - 1)).fill(''), 'TP KESELURUHAN', 'CATATAN');
+    rowComp.push(...Array(Math.max(0, topics.length * 3 - 1)).fill(''), 'TP KESELURUHAN', 'CATATAN');
     rowCat.push('', '');
     rowGrp.push('', '');
     rowTopic.push('', '');
@@ -174,17 +174,25 @@ export function exportClassWorkbookXlsx(cls, syllabus, schoolInfo) {
       const stRec = compRecs[skey] || {};
       const row = [idx + 1, st.name, st.ic || '', st.gender || ''];
       const tpNums = [];
+      const notesList = [];
       topics.forEach((t) => {
         const rec = stRec[t.id];
-        if (rec && rec.tp) {
-          tpNums.push(Number(rec.tp));
-          row.push(Number(rec.tp), Array.isArray(rec.methods) ? rec.methods.join(',') : (rec.methods || ''));
+        if (rec) {
+          if (rec.tp) tpNums.push(Number(rec.tp));
+          if (rec.note && String(rec.note).trim()) {
+            notesList.push(`${t.name}: ${String(rec.note).trim()}`);
+          }
+          row.push(
+            rec.tp ? Number(rec.tp) : '',
+            Array.isArray(rec.methods) ? rec.methods.join(',') : (rec.methods || ''),
+            rec.assessedDate || ''
+          );
         } else {
-          row.push('', '');
+          row.push('', '', '');
         }
       });
       const avgTp = tpNums.length ? Math.round(tpNums.reduce((a, b) => a + b, 0) / tpNums.length) : '';
-      row.push(avgTp, '');
+      row.push(avgTp, notesList.join(' | '));
       aoa.push(row);
     });
 
@@ -197,9 +205,9 @@ export function exportClassWorkbookXlsx(cls, syllabus, schoolInfo) {
       { wch: 32 },
       { wch: 16 },
       { wch: 9 },
-      ...topics.flatMap(() => [{ wch: 6 }, { wch: 9 }]),
+      ...topics.flatMap(() => [{ wch: 6 }, { wch: 9 }, { wch: 12 }]),
       { wch: 14 },
-      { wch: 18 },
+      { wch: 28 },
     ];
     XLSX.utils.book_append_sheet(wb, ws, comp);
   });

@@ -97,13 +97,22 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
       const skey = getStudentKey(st, idx);
       const stRec = compRecs[skey] || {};
       const values = [];
+      let latestDate = '';
+      const notesList = [];
       topics.forEach((tp) => {
-        const v = stRec[tp.id]?.tp;
+        const entry = stRec[tp.id];
+        const v = entry?.tp;
         if (v >= 1 && v <= 6) {
           values.push(Number(v));
           tpCounts[v] += 1;
           totalEntries += 1;
           if (v >= 3) totalMastered += 1;
+        }
+        if (entry?.assessedDate && entry.assessedDate > latestDate) {
+          latestDate = entry.assessedDate;
+        }
+        if (entry?.note && String(entry.note).trim()) {
+          notesList.push(`${tp.name}: ${String(entry.note).trim()}`);
         }
       });
       const avg = values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
@@ -112,6 +121,8 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
         filledTopics: values.length,
         totalTopics: topics.length,
         overallTp: avg,
+        latestDate,
+        notesSummary: notesList.join(' | '),
       };
     });
 
@@ -307,7 +318,9 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
                 <th>No. KP</th>
                 <th>Jantina</th>
                 <th>Topik Diisi</th>
+                <th>Tarikh Terkini</th>
                 <th>Cadangan TP Keseluruhan</th>
+                <th>Catatan</th>
               </tr>
             </thead>
             <tbody>
@@ -320,6 +333,7 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
                   <td>
                     {r.filledTopics} / {r.totalTopics}
                   </td>
+                  <td className="mono">{r.latestDate || '-'}</td>
                   <td>
                     {r.overallTp ? (
                       <span className={`badge badge-tp-${r.overallTp}`}>
@@ -329,11 +343,14 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
                       <span className="badge badge-neutral">Belum diisi</span>
                     )}
                   </td>
+                  <td style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', maxWidth: 220 }}>
+                    {r.notesSummary || '-'}
+                  </td>
                 </tr>
               ))}
               {visibleStudents.length === 0 && (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
+                  <td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
                     Tiada rekod murid untuk penapis ini.
                   </td>
                 </tr>

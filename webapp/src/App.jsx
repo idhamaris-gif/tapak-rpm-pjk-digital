@@ -316,6 +316,8 @@ export default function App() {
             stMap[u.topicId] = {
               tp: u.tp,
               methods: u.methods,
+              assessedDate: u.assessedDate || '',
+              note: u.note || '',
               updatedAt: apiRes.updatedAt || new Date().toISOString(),
               updatedBy,
             };

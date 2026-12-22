@@ -1074,6 +1074,48 @@ textarea {
   box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
 }
 
+.student-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.date-input-compact {
+  min-height: 34px;
+  padding: 4px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  width: auto;
+  max-width: 155px;
+}
+
+.note-input-compact {
+  flex: 1 1 180px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.79rem;
+}
+
+.date-input-compact:focus,
+.note-input-compact:focus {
+  outline: none;
+  border-color: var(--brand-primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(14, 90, 107, 0.12);
+}
+
 /* Floating Save Bar */
 .sticky-save-bar {
   position: fixed;
