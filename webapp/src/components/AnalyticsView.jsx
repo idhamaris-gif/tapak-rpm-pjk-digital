@@ -20,13 +20,20 @@ function MasteryGauge({ percent, label }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true">
+        <defs>
+          <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#0ea5e9" />
+            <stop offset="50%" stopColor="#10b981" />
+            <stop offset="100%" stopColor="#059669" />
+          </linearGradient>
+        </defs>
         <circle cx="42" cy="42" r={r} fill="none" stroke="#e5ecea" strokeWidth="8" />
         <circle
           cx="42"
           cy="42"
           r={r}
           fill="none"
-          stroke="#0d9468"
+          stroke="url(#gaugeGrad)"
           strokeWidth="8"
           strokeLinecap="round"
           strokeDasharray={circ}
@@ -39,7 +46,7 @@ function MasteryGauge({ percent, label }) {
           textAnchor="middle"
           fontSize="16"
           fontWeight="800"
-          fill="#0f2428"
+          fill="#0f242b"
         >
           {percent}%
         </text>
@@ -315,8 +322,8 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
                   </td>
                   <td>
                     {r.overallTp ? (
-                      <span className="badge badge-success">
-                        TP {r.overallTp} • {TP_DESCRIPTIONS[r.overallTp]}
+                      <span className={`badge badge-tp-${r.overallTp}`}>
+                        {r.overallTp === 6 ? '★ ' : ''}TP {r.overallTp} • {TP_DESCRIPTIONS[r.overallTp]}
                       </span>
                     ) : (
                       <span className="badge badge-neutral">Belum diisi</span>

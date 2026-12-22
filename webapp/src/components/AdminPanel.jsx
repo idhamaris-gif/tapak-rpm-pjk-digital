@@ -629,7 +629,7 @@ export default function AdminPanel({
                 <tbody>
                   {classes.map((cls) => (
                     <tr key={cls.id}>
-                      <td><strong>{cls.form}</strong></td>
+                      <td><span className={`form-badge form-badge-${cls.form}`}>{cls.form}</span></td>
                       <td style={{ fontWeight: 700 }}>{cls.className}</td>
                       <td>{cls.teacherName || <span style={{ color: 'var(--text-muted)' }}>Belum ditetapkan</span>}</td>
                       <td className="mono">{cls.teacherPin || (cls.hasPin ? '••••' : '-')}</td>
@@ -1283,7 +1283,7 @@ export default function AdminPanel({
                     const pkPct = calcPct('PK', pkTopics);
                     return (
                       <tr key={cls.id}>
-                        <td>{cls.form}</td>
+                        <td><span className={`form-badge form-badge-${cls.form}`}>{cls.form}</span></td>
                         <td style={{ fontWeight: 700 }}>{cls.className}</td>
                         <td>{cls.teacherName || '-'}</td>
                         <td>{stuCount}</td>

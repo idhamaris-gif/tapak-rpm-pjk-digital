@@ -54,10 +54,20 @@ export default function App() {
   const [dismissPwaBanner, setDismissPwaBanner] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [toast, setToast] = useState(null);
+  const [burstKey, setBurstKey] = useState(0);
 
   const showToast = useCallback((message, type = 'info') => {
     setToast({ message, type, id: Date.now() });
+    if (type === 'success') {
+      setBurstKey(Date.now());
+    }
   }, []);
+
+  useEffect(() => {
+    if (!burstKey) return;
+    const t = setTimeout(() => setBurstKey(0), 1150);
+    return () => clearTimeout(t);
+  }, [burstKey]);
 
   useEffect(() => {
     if (!toast) return;
@@ -325,8 +335,34 @@ export default function App() {
   const isIos =
     typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
 
+  const confettiColors = ['#38bdf8', '#10b981', '#fbbf24', '#fb7185', '#a78bfa', '#34d399'];
+
   return (
     <div className="app-shell">
+      {burstKey > 0 && (
+        <div className="confetti-layer" key={burstKey} aria-hidden="true">
+          {Array.from({ length: 18 }).map((_, i) => {
+            const angle = (i / 18) * Math.PI * 2;
+            const dist = 55 + (i % 3) * 28;
+            const tx = Math.round(Math.cos(angle) * dist);
+            const ty = Math.round(Math.sin(angle) * dist * 0.7 - 10);
+            const rot = (i * 57) % 360;
+            return (
+              <span
+                key={i}
+                className="confetti-piece"
+                style={{
+                  background: confettiColors[i % confettiColors.length],
+                  '--tx': `${tx}px`,
+                  '--ty': `${ty}px`,
+                  '--rot': `${rot}deg`,
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
+
       {toast && (
         <div className={`toast-float ${toast.type}`} role="status">
           <CheckCircle2 size={16} />
@@ -471,7 +507,7 @@ export default function App() {
           <button
             type="button"
             id="nav-analytics"
-            className={`mode-tab ${mode === 'analytics' ? 'active' : ''}`}
+            className={`mode-tab tab-analytics ${mode === 'analytics' ? 'active' : ''}`}
             onClick={() => setMode('analytics')}
           >
             <BarChart3 size={18} />
@@ -480,7 +516,7 @@ export default function App() {
           <button
             type="button"
             id="nav-admin"
-            className={`mode-tab ${mode === 'admin' ? 'active' : ''}`}
+            className={`mode-tab tab-admin ${mode === 'admin' ? 'active' : ''}`}
             onClick={() => setMode('admin')}
           >
             <ShieldCheck size={18} />

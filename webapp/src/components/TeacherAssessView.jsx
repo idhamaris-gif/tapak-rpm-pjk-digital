@@ -308,7 +308,10 @@ export default function TeacherAssessView({
         {activeClass && (
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className={`form-badge form-badge-${activeClass.form}`}>
+                  {syllabus[activeClass.form]?.label || activeClass.form}
+                </span>
                 <strong>{activeClass.teacherName || 'Guru PJK'}</strong> &nbsp;•&nbsp; {students.length} murid
               </div>
               <span className="badge badge-success">
@@ -373,7 +376,7 @@ export default function TeacherAssessView({
             <button
               type="button"
               id="btn-comp-pj"
-              className={`comp-btn ${component === 'PJ' ? 'active' : ''}`}
+              className={`comp-btn comp-pj ${component === 'PJ' ? 'active' : ''}`}
               onClick={() => setComponent('PJ')}
             >
               <BookOpen size={16} /> Pendidikan Jasmani (PJ)
@@ -381,7 +384,7 @@ export default function TeacherAssessView({
             <button
               type="button"
               id="btn-comp-pk"
-              className={`comp-btn ${component === 'PK' ? 'active' : ''}`}
+              className={`comp-btn comp-pk ${component === 'PK' ? 'active' : ''}`}
               onClick={() => setComponent('PK')}
             >
               <BookOpen size={16} /> Pendidikan Kesihatan (PK)
@@ -428,11 +431,12 @@ export default function TeacherAssessView({
                 const count = topicStats.map[tp.id] || 0;
                 const isDone = students.length > 0 && count === students.length;
                 const isActive = activeTopic?.id === tp.id;
+                const compClass = component === 'PJ' ? 'chip-pj' : 'chip-pk';
                 return (
                   <button
                     key={tp.id}
                     type="button"
-                    className={`topic-chip ${isActive ? 'active' : ''} ${isDone ? 'done' : ''}`}
+                    className={`topic-chip ${compClass} ${isActive ? 'active' : ''} ${isDone ? 'done' : ''}`}
                     onClick={() => setSelectedTopicId(tp.id)}
                   >
                     <span className="topic-chip-cat">
@@ -559,9 +563,9 @@ export default function TeacherAssessView({
               {filteredStudents.map((st) => {
                 const origIdx = students.indexOf(st);
                 const rec = activeTopic ? getRecordForStudent(st, origIdx, activeTopic.id) : { tp: null, methods: [] };
-                const isAssessed = Boolean(rec.tp);
+                const tpClass = rec.tp ? `assessed-tp-${rec.tp}` : '';
                 return (
-                  <div key={getStudentKey(st, origIdx)} className={`student-card ${isAssessed ? 'assessed' : ''}`}>
+                  <div key={getStudentKey(st, origIdx)} className={`student-card ${tpClass}`}>
                     <div className="student-top">
                       <div className="student-meta">
                         <div className={`student-avatar ${st.gender || ''}`}>
@@ -582,8 +586,8 @@ export default function TeacherAssessView({
                         </div>
                       </div>
                       {rec.tp ? (
-                        <span className="badge badge-success">
-                          TP {rec.tp} • {TP_DESCRIPTIONS[rec.tp]}
+                        <span className={`badge badge-tp-${rec.tp}`}>
+                          {rec.tp === 6 ? '★ ' : ''}TP {rec.tp} • {TP_DESCRIPTIONS[rec.tp]}
                         </span>
                       ) : (
                         <span className="badge badge-neutral">Belum dinilai</span>
@@ -612,7 +616,7 @@ export default function TeacherAssessView({
                             <button
                               key={m.code}
                               type="button"
-                              className={`method-btn ${active ? 'active' : ''}`}
+                              className={`method-btn method-${m.code} ${active ? 'active' : ''}`}
                               onClick={() => handleMethodToggle(st, origIdx, m.code)}
                               title={m.label}
                             >
