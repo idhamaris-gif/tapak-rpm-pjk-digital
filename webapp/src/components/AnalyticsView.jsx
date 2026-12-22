@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BarChart3, Download, ExternalLink, Printer } from 'lucide-react';
+import { TP_DESCRIPTIONS } from '../data/defaultSyllabus';
 import { getStudentKey } from '../services/api';
 import { exportClassWorkbookXlsx } from '../utils/excelHelper';
 
@@ -12,8 +13,48 @@ const TP_BAR_COLORS = {
   6: '#047857',
 };
 
+function MasteryGauge({ percent, label }) {
+  const r = 34;
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (Math.max(0, Math.min(100, percent)) / 100) * circ;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <svg width="84" height="84" viewBox="0 0 84 84" aria-hidden="true">
+        <circle cx="42" cy="42" r={r} fill="none" stroke="#e5ecea" strokeWidth="8" />
+        <circle
+          cx="42"
+          cy="42"
+          r={r}
+          fill="none"
+          stroke="#0d9468"
+          strokeWidth="8"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
+          transform="rotate(-90 42 42)"
+        />
+        <text
+          x="42"
+          y="46"
+          textAnchor="middle"
+          fontSize="16"
+          fontWeight="800"
+          fill="#0f2428"
+        >
+          {percent}%
+        </text>
+      </svg>
+      <div>
+        <div style={{ fontSize: '0.82rem', fontWeight: 800 }}>{label}</div>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Tahap Minimum TP 3–6</div>
+      </div>
+    </div>
+  );
+}
+
 export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedClassId, onSelectClassId }) {
   const [component, setComponent] = useState('PJ');
+  const [tpFilter, setTpFilter] = useState('ALL');
   const activeClass = classes.find((c) => c.id === selectedClassId) || classes[0] || null;
 
   const stats = useMemo(() => {
@@ -24,7 +65,26 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
 
     const tpCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
     let totalEntries = 0;
-    let totalMastered = 0; // TP 3 - 6
+    let totalMastered = 0;
+
+    const topicSummaries = topics.map((tp) => {
+      let count = 0;
+      let sum = 0;
+      students.forEach((st, idx) => {
+        const skey = getStudentKey(st, idx);
+        const v = compRecs[skey]?.[tp.id]?.tp;
+        if (v >= 1 && v <= 6) {
+          count += 1;
+          sum += Number(v);
+        }
+      });
+      return {
+        ...tp,
+        assessedCount: count,
+        pct: students.length ? Math.round((count / students.length) * 100) : 0,
+        avgTp: count ? (sum / count).toFixed(1) : '-',
+      };
+    });
 
     const studentRows = students.map((st, idx) => {
       const skey = getStudentKey(st, idx);
@@ -59,6 +119,7 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
 
     return {
       topics,
+      topicSummaries,
       studentRows,
       tpCounts,
       overallDistribution,
@@ -77,6 +138,14 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
     );
   }
 
+  const visibleStudents = stats.studentRows.filter((r) => {
+    if (tpFilter === 'ALL') return true;
+    if (tpFilter === 'REMEDIAL') return r.overallTp && r.overallTp <= 2;
+    if (tpFilter === 'MASTERED') return r.overallTp && r.overallTp >= 3;
+    if (tpFilter === 'EMPTY') return !r.overallTp;
+    return true;
+  });
+
   return (
     <div>
       <div className="card">
@@ -86,7 +155,7 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
               <BarChart3 size={18} /> Analisis & Rumusan PBD Kelas
             </h2>
             <p className="card-desc">
-              Semakan taburan Tahap Penguasaan (TP 1–6) dan TP Keseluruhan murid.
+              {activeClass.className} ({syllabus[activeClass.form]?.label}) — {activeClass.teacherName || 'Guru PJK'}
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -135,50 +204,93 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
             <div className="stat-val">{activeClass.students.length}</div>
           </div>
           <div className="stat-box">
-            <div className="stat-label">Bilangan Topik ({component})</div>
+            <div className="stat-label">Topik ({component})</div>
             <div className="stat-val">{stats.topics.length}</div>
           </div>
           <div className="stat-box">
             <div className="stat-label">Kadar Pengisian</div>
             <div className="stat-val">{stats.completionPct}%</div>
           </div>
-          <div className="stat-box">
-            <div className="stat-label">Penguasaan (TP 3–6)</div>
-            <div className="stat-val" style={{ color: 'var(--success)' }}>
-              {stats.masteryPct}%
-            </div>
+          <div className="stat-box stat-gauge" style={{ display: 'flex', alignItems: 'center' }}>
+            <MasteryGauge percent={stats.masteryPct} label="Penguasaan Kelas" />
           </div>
         </div>
 
-        {/* Carta Taburan TP Keseluruhan */}
-        <h3 style={{ fontSize: '0.9rem', margin: '14px 0 10px' }}>Taburan TP Keseluruhan Murid</h3>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {[1, 2, 3, 4, 5, 6].map((n) => {
-            const count = stats.overallDistribution[n];
-            const pct = activeClass.students.length ? Math.round((count / activeClass.students.length) * 100) : 0;
-            return (
-              <div key={n} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.82rem' }}>
-                <span style={{ width: 46, fontWeight: 700 }}>TP {n}</span>
-                <div className="tp-bar-track">
-                  <div
-                    className="tp-bar-fill"
-                    style={{ width: `${pct}%`, background: TP_BAR_COLORS[n] }}
-                  />
+        <div className="grid-2">
+          <div>
+            <h3 style={{ fontSize: '0.9rem', margin: '10px 0' }}>Taburan TP Keseluruhan Murid</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {[1, 2, 3, 4, 5, 6].map((n) => {
+                const count = stats.overallDistribution[n];
+                const pct = activeClass.students.length ? Math.round((count / activeClass.students.length) * 100) : 0;
+                return (
+                  <div key={n} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.8rem' }}>
+                    <span style={{ width: 42, fontWeight: 800 }}>TP {n}</span>
+                    <div className="tp-bar-track">
+                      <div className="tp-bar-fill" style={{ width: `${pct}%`, background: TP_BAR_COLORS[n] }} />
+                    </div>
+                    <span style={{ width: 70, textAlign: 'right', color: 'var(--text-secondary)' }}>
+                      {count} ({pct}%)
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <h3 style={{ fontSize: '0.9rem', margin: '10px 0' }}>Ringkasan Topik ({component})</h3>
+            <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {stats.topicSummaries.map((tp) => (
+                <div
+                  key={tp.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-color)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <span style={{ fontWeight: 700 }}>{tp.name}</span>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {tp.assessedCount}/{activeClass.students.length}
+                    </span>
+                    <span className="badge badge-neutral">Purata: {tp.avgTp}</span>
+                  </div>
                 </div>
-                <span style={{ width: 78, textAlign: 'right', color: 'var(--text-secondary)' }}>
-                  {count} ({pct}%)
-                </span>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Jadual TP Keseluruhan Murid */}
       <div className="card">
-        <h3 className="card-title" style={{ marginBottom: 10 }}>
-          Senarai TP Keseluruhan — {activeClass.className} ({component})
-        </h3>
+        <div className="card-header">
+          <h3 className="card-title">
+            Senarai TP Keseluruhan — {activeClass.className} ({component})
+          </h3>
+          <div className="filter-pills">
+            <button type="button" className={`filter-pill ${tpFilter === 'ALL' ? 'active' : ''}`} onClick={() => setTpFilter('ALL')}>
+              Semua
+            </button>
+            <button type="button" className={`filter-pill ${tpFilter === 'MASTERED' ? 'active' : ''}`} onClick={() => setTpFilter('MASTERED')}>
+              Menguasai (TP 3–6)
+            </button>
+            <button type="button" className={`filter-pill ${tpFilter === 'REMEDIAL' ? 'active' : ''}`} onClick={() => setTpFilter('REMEDIAL')}>
+              Intervensi (TP 1–2)
+            </button>
+            <button type="button" className={`filter-pill ${tpFilter === 'EMPTY' ? 'active' : ''}`} onClick={() => setTpFilter('EMPTY')}>
+              Belum Diisi
+            </button>
+          </div>
+        </div>
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -192,10 +304,10 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
               </tr>
             </thead>
             <tbody>
-              {stats.studentRows.map((r, i) => (
+              {visibleStudents.map((r, i) => (
                 <tr key={r.ic || i}>
                   <td>{r.bil || i + 1}</td>
-                  <td style={{ fontWeight: 600 }}>{r.name}</td>
+                  <td style={{ fontWeight: 700 }}>{r.name}</td>
                   <td className="mono">{r.ic || '-'}</td>
                   <td>{r.gender || '-'}</td>
                   <td>
@@ -203,13 +315,22 @@ export default function AnalyticsView({ classes, syllabus, schoolInfo, selectedC
                   </td>
                   <td>
                     {r.overallTp ? (
-                      <span className="badge badge-success">TP {r.overallTp}</span>
+                      <span className="badge badge-success">
+                        TP {r.overallTp} • {TP_DESCRIPTIONS[r.overallTp]}
+                      </span>
                     ) : (
                       <span className="badge badge-neutral">Belum diisi</span>
                     )}
                   </td>
                 </tr>
               ))}
+              {visibleStudents.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 20 }}>
+                    Tiada rekod murid untuk penapis ini.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

@@ -2,6 +2,7 @@ import { DEFAULT_SCHOOL_INFO, DEFAULT_SYLLABUS, SAMPLE_DEMO_CLASSES } from '../d
 
 const STORAGE_STATE_KEY = 'rpm_pjk_local_state_v1';
 const STORAGE_GAS_URL_KEY = 'rpm_pjk_gas_url_v1';
+const STORAGE_QUEUE_KEY = 'rpm_pjk_offline_queue_v1';
 
 export function getInitialGasUrl() {
   if (typeof window !== 'undefined') {
@@ -60,6 +61,21 @@ export function loadLocalState() {
 export function saveLocalState(state) {
   try {
     localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(state));
+  } catch (_) {}
+}
+
+export function loadPendingQueue() {
+  try {
+    const raw = localStorage.getItem(STORAGE_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export function savePendingQueue(queue) {
+  try {
+    localStorage.setItem(STORAGE_QUEUE_KEY, JSON.stringify(queue));
   } catch (_) {}
 }
 

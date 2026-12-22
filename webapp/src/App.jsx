@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { BarChart3, ClipboardList, RefreshCw, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  CheckCircle2,
+  ClipboardList,
+  Download,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import AdminPanel from './components/AdminPanel';
 import AnalyticsView from './components/AnalyticsView';
 import TeacherAssessView from './components/TeacherAssessView';
@@ -9,8 +19,10 @@ import {
   getInitialClassParam,
   getInitialGasUrl,
   loadLocalState,
+  loadPendingQueue,
   saveGasUrl,
   saveLocalState,
+  savePendingQueue,
 } from './services/api';
 
 export default function App() {
@@ -31,9 +43,58 @@ export default function App() {
   const [unlockedPins, setUnlockedPins] = useState({});
   const [adminPinSession, setAdminPinSession] = useState('');
   const [isConnected, setIsConnected] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [pendingQueue, setPendingQueue] = useState(() => loadPendingQueue());
   const [isLoadingRemote, setIsLoadingRemote] = useState(false);
   const [isSavingRecords, setIsSavingRecords] = useState(false);
   const [syncError, setSyncError] = useState('');
+
+  // PWA Install Prompt & Floating Toast
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
+  const [dismissPwaBanner, setDismissPwaBanner] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((message, type = 'info') => {
+    setToast({ message, type, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(display-mode: standalone)');
+    if (mq?.matches || window.navigator.standalone === true) {
+      setIsStandalone(true);
+    }
+
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+    const onAppInstalled = () => {
+      setDeferredPrompt(null);
+      setIsStandalone(true);
+      showToast('Aplikasi RPM PJK berjaya dipasang di peranti!', 'success');
+    };
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [showToast]);
 
   useEffect(() => {
     saveLocalState({
@@ -44,6 +105,37 @@ export default function App() {
       rootFolderUrl,
     });
   }, [schoolInfo, syllabus, classes, masterSheetUrl, rootFolderUrl]);
+
+  useEffect(() => {
+    savePendingQueue(pendingQueue);
+  }, [pendingQueue]);
+
+  const flushOfflineQueue = useCallback(
+    async (targetUrl = gasUrl) => {
+      if (!targetUrl || !navigator.onLine || pendingQueue.length === 0) return;
+      const remaining = [];
+      let syncedCount = 0;
+      for (const item of pendingQueue) {
+        try {
+          await callGasApi(targetUrl, item);
+          syncedCount += item.updates?.length || 1;
+        } catch {
+          remaining.push(item);
+        }
+      }
+      setPendingQueue(remaining);
+      if (syncedCount > 0) {
+        showToast(`${syncedCount} rekod luar talian berjaya disegerakkan ke Google Sheet!`, 'success');
+      }
+    },
+    [gasUrl, pendingQueue, showToast]
+  );
+
+  useEffect(() => {
+    if (isOnline && isConnected && pendingQueue.length > 0) {
+      flushOfflineQueue();
+    }
+  }, [isOnline, isConnected, pendingQueue.length, flushOfflineQueue]);
 
   const bootstrapFromGas = async (targetUrl = gasUrl, adminPin = adminPinSession) => {
     if (!targetUrl) {
@@ -78,11 +170,23 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (gasUrl) {
+    if (gasUrl && isOnline) {
       bootstrapFromGas(gasUrl, '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleInstallPwa = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferredPrompt(null);
+      }
+    } else {
+      showToast('Di iPhone/iPad: tekan butang Kongsi (Share) → "Add to Home Screen".', 'info');
+    }
+  };
 
   const handleSaveGasUrl = (nextUrl) => {
     const clean = saveGasUrl(nextUrl);
@@ -160,16 +264,33 @@ export default function App() {
   const handleSaveRecords = async (classId, component, updates, teacherPin, updatedBy) => {
     setIsSavingRecords(true);
     try {
-      let apiRes = { ok: true, sheetSynced: false };
-      if (gasUrl && isConnected) {
-        apiRes = await callGasApi(gasUrl, {
-          action: 'saveRecords',
-          classId,
-          component,
-          updates,
-          teacherPin: teacherPin || adminPinSession || '',
-          updatedBy,
-        });
+      const payload = {
+        action: 'saveRecords',
+        classId,
+        component,
+        updates,
+        teacherPin: teacherPin || adminPinSession || '',
+        updatedBy,
+      };
+
+      let apiRes = { ok: true, sheetSynced: false, queuedOffline: false };
+      if (gasUrl) {
+        if (!isOnline) {
+          setPendingQueue((prev) => [...prev, payload]);
+          apiRes.queuedOffline = true;
+        } else {
+          try {
+            apiRes = await callGasApi(gasUrl, payload);
+          } catch (err) {
+            // If network dropped while trying to save, queue safely instead of losing data
+            if (!navigator.onLine || String(err.message).toLowerCase().includes('fetch')) {
+              setPendingQueue((prev) => [...prev, payload]);
+              apiRes.queuedOffline = true;
+            } else {
+              throw err;
+            }
+          }
+        }
       }
 
       setClasses((prev) =>
@@ -201,30 +322,66 @@ export default function App() {
     }
   };
 
+  const isIos =
+    typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
+
   return (
     <div className="app-shell">
+      {toast && (
+        <div className={`toast-float ${toast.type}`} role="status">
+          <CheckCircle2 size={16} />
+          <span>{toast.message}</span>
+        </div>
+      )}
+
       <header className="top-header">
         <div className="top-header-inner">
           <div className="brand-block">
             <div className="brand-badge">
-              <ClipboardList size={20} />
+              <img src="./icon-192.png" alt="Logo RPM PJK" />
             </div>
             <div style={{ minWidth: 0 }}>
-              <h1 className="brand-title">RPM PJK Digital (T1–T5)</h1>
+              <h1 className="brand-title">RPM PJK Digital</h1>
               <p className="brand-subtitle">
-                {schoolInfo.schoolName} • Sesi {schoolInfo.year}
+                {schoolInfo.schoolName} • {schoolInfo.year}
               </p>
             </div>
           </div>
 
           <div className="header-actions">
-            <div className="status-pill" title={isConnected ? 'Disambung ke Google Sheets' : 'Mod Demo Tempatan'}>
-              <span className={`status-dot ${isConnected ? 'connected' : 'demo'}`} />
+            {!isStandalone && (deferredPrompt || isIos) && (
+              <button
+                type="button"
+                id="btn-install-pwa"
+                className="btn btn-header"
+                onClick={handleInstallPwa}
+                title="Pasang aplikasi PWA di telefon"
+              >
+                <Download size={14} /> Pasang App
+              </button>
+            )}
+
+            <div
+              className="status-pill"
+              title={
+                !isOnline
+                  ? 'Tiada sambungan internet (Mod Luar Talian)'
+                  : isConnected
+                  ? 'Disambung ke Google Sheets'
+                  : 'Mod Demo Tempatan'
+              }
+            >
+              <span
+                className={`status-dot ${
+                  !isOnline ? 'offline' : isConnected ? 'connected' : 'demo'
+                }`}
+              />
               <span className="status-pill-text">
-                {isConnected ? 'Google Sheet Aktif' : 'Mod Demo'}
+                {!isOnline ? 'Luar Talian' : isConnected ? 'Sheet Aktif' : 'Mod Demo'}
               </span>
             </div>
-            {gasUrl && (
+
+            {gasUrl && isOnline && (
               <button
                 type="button"
                 className="btn btn-header"
@@ -232,7 +389,7 @@ export default function App() {
                 onClick={() => bootstrapFromGas(gasUrl, adminPinSession)}
                 title="Muat semula data daripada Google Sheets"
               >
-                <RefreshCw size={15} />
+                <RefreshCw size={14} />
               </button>
             )}
           </div>
@@ -240,7 +397,62 @@ export default function App() {
       </header>
 
       <main className="main-container">
-        {syncError && (
+        {!isOnline && (
+          <div className="alert alert-warning">
+            <WifiOff size={17} />
+            <span>
+              <strong>Mod Luar Talian (Padang / Tiada Internet):</strong> Anda masih boleh menilai murid seperti biasa. Rekod akan disimpan di telefon dan disegerakkan automatik apabila internet pulih.
+            </span>
+          </div>
+        )}
+
+        {pendingQueue.length > 0 && isOnline && gasUrl && (
+          <div className="pwa-banner">
+            <div className="pwa-banner-info">
+              <RefreshCw size={18} color="var(--brand-primary)" />
+              <div>
+                <div className="pwa-banner-title">
+                  {pendingQueue.length} rekod luar talian sedia disegerakkan
+                </div>
+                <div className="pwa-banner-sub">
+                  Tekan butang di sebelah untuk hantar ke Google Sheet sekarang.
+                </div>
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => flushOfflineQueue()}>
+              Segerak Sekarang
+            </button>
+          </div>
+        )}
+
+        {!isStandalone && !dismissPwaBanner && deferredPrompt && (
+          <div className="pwa-banner">
+            <div className="pwa-banner-info">
+              <Smartphone size={20} color="var(--brand-primary)" />
+              <div>
+                <div className="pwa-banner-title">Pasang sebagai Aplikasi Telefon (PWA)</div>
+                <div className="pwa-banner-sub">
+                  Buka lebih pantas dari skrin utama & boleh digunakan di padang tanpa internet.
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleInstallPwa}>
+                Pasang
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDismissPwaBanner(true)}
+                aria-label="Tutup"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {syncError && isOnline && (
           <div className="alert alert-warning">
             <span>Sambungan Google Sheet terganggu: {syncError}</span>
           </div>
@@ -253,7 +465,8 @@ export default function App() {
             className={`mode-tab ${mode === 'teacher' ? 'active' : ''}`}
             onClick={() => setMode('teacher')}
           >
-            <ClipboardList size={17} /> Isi Rekod (Guru)
+            <ClipboardList size={18} />
+            <span>Isi Rekod</span>
           </button>
           <button
             type="button"
@@ -261,7 +474,8 @@ export default function App() {
             className={`mode-tab ${mode === 'analytics' ? 'active' : ''}`}
             onClick={() => setMode('analytics')}
           >
-            <BarChart3 size={17} /> Analisis Kelas
+            <BarChart3 size={18} />
+            <span>Analisis</span>
           </button>
           <button
             type="button"
@@ -269,7 +483,8 @@ export default function App() {
             className={`mode-tab ${mode === 'admin' ? 'active' : ''}`}
             onClick={() => setMode('admin')}
           >
-            <ShieldCheck size={17} /> Admin Panitia
+            <ShieldCheck size={18} />
+            <span>Admin</span>
           </button>
         </nav>
 
@@ -283,7 +498,9 @@ export default function App() {
             unlockedPins={unlockedPins}
             onUnlockClass={(cid, pin) => setUnlockedPins((prev) => ({ ...prev, [cid]: pin }))}
             onSaveRecords={handleSaveRecords}
+            onNotify={showToast}
             isConnected={isConnected}
+            isOnline={isOnline}
             isSaving={isSavingRecords}
           />
         )}
