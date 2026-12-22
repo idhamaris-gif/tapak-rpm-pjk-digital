@@ -4,6 +4,9 @@ const STORAGE_STATE_KEY = 'rpm_pjk_local_state_v1';
 const STORAGE_GAS_URL_KEY = 'rpm_pjk_gas_url_v1';
 const STORAGE_QUEUE_KEY = 'rpm_pjk_offline_queue_v1';
 
+export const DEFAULT_GAS_URL =
+  'https://script.google.com/macros/s/AKfycbzXetIbYr3v1552Ky1dUgy-iVIxg7oFnM5iwUsj4ixQUxPxk3_JbU5h_hzR_icH4EMXaQ/exec';
+
 export function getInitialGasUrl() {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
@@ -12,9 +15,9 @@ export function getInitialGasUrl() {
       localStorage.setItem(STORAGE_GAS_URL_KEY, apiParam.trim());
       return apiParam.trim();
     }
-    return localStorage.getItem(STORAGE_GAS_URL_KEY) || '';
+    return localStorage.getItem(STORAGE_GAS_URL_KEY) || DEFAULT_GAS_URL;
   }
-  return '';
+  return DEFAULT_GAS_URL;
 }
 
 export function saveGasUrl(url) {
